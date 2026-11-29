@@ -25,13 +25,13 @@ Use `@agentclientprotocol/sdk`:
 ## Implementation constraints / decisions
 
 - Do **not** implement ACP client-side FS/terminal delegation in MVP. Atomic already reads/writes and executes locally.
-- Pass ACP `mcpServers` to Atomic through a private per-session extension that calls `pi.registerMcpServer` (see `src/acp/mcp-servers.ts`, `src/atomic-rpc/mcp-extension.ts`). Never write the user's or project's `mcp.json`.
+- Pass ACP `mcpServers` to Atomic through a private per-session extension that calls `pi.registerMcpServer` (see `src/acp/mcp-servers.ts`, `src/atomic-rpc/adapter-extension.ts`). Never write the user's or project's `mcp.json`.
 - Stream Atomic assistant text as ACP `agent_message_chunk` and reasoning as `agent_thought_chunk`.
 - Tool events: map Atomic tool execution events to ACP `tool_call` / `tool_call_update` (as text content).
 
 ## Dev workflow
 
-- Install deps: `npm install`. When `package.json` dependencies change, regenerate `package-lock.json` with Node 22's npm (`npx npm@10 install`), the npm CI and Atomic install with; npm 11 omits optional peer packages that npm 10's `npm ci` requires.
+- Install deps: `npm install` (CI runs Node 24 with `npm ci`).
 - Run in dev: `npm run dev`
 - Build: `npm run build`
 - Smoke test (stdio): `npm run smoke`

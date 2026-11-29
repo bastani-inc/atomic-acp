@@ -29,7 +29,7 @@ import {
 	type SetSessionModeResponse,
 } from "@agentclientprotocol/sdk";
 import { getAtomicCommand, shouldUseShellForAtomicCommand } from "../atomic-rpc/command.js";
-import { atomicChangelogCandidates, atomicInstallKind, atomicUpdateCommand } from "../atomic-rpc/install.js";
+import { ATOMIC_UPDATE_COMMAND, atomicChangelogCandidates } from "../atomic-rpc/install.js";
 import { AtomicRpcProcess, AtomicRpcSpawnError } from "../atomic-rpc/process.js";
 import { toAvailableCommandsFromAtomicGetCommands } from "./atomic-commands.js";
 import { type AtomicSessionListItem, parseAtomicSessionList } from "./atomic-sessions.js";
@@ -1461,9 +1461,7 @@ function buildUpdateNotice(): string | null {
 		if (!latest || !isSemver(latest)) return null;
 		if (compareSemver(latest, installed) <= 0) return null;
 
-		const resolved = resolveAtomicRealPath();
-		const kind = resolved ? atomicInstallKind(resolved) : "npm";
-		return `New version available: v${latest} (installed v${installed}). Run: \`${atomicUpdateCommand(kind, process.platform)}\``;
+		return `New version available: v${latest} (installed v${installed}). Run: \`${ATOMIC_UPDATE_COMMAND}\``;
 	} catch {
 		return null;
 	}
