@@ -1,17 +1,9 @@
 import { basename, dirname, join } from "node:path";
 
-export type AtomicInstallKind = "npm" | "archive";
-
 export const ATOMIC_INSTALL_HINT =
 	"Install it with `curl -fsSL https://raw.githubusercontent.com/bastani-inc/atomic/main/install.sh | sh` (Windows: `install.ps1`) or `npm install -g @bastani/atomic`, or ensure `atomic` is on your PATH";
 
-function isNpmInstall(realPath: string): boolean {
-	return /[\\/]node_modules[\\/]@bastani[\\/]atomic[\\/]/.test(realPath);
-}
-
-export function atomicInstallKind(realPath: string): AtomicInstallKind {
-	return isNpmInstall(realPath) ? "npm" : "archive";
-}
+export const ATOMIC_UPDATE_COMMAND = "atomic update";
 
 /**
  * Where CHANGELOG.md may sit for the resolved executable: beside it in a release archive
@@ -25,11 +17,4 @@ export function atomicChangelogCandidates(realPath: string): string[] {
 	if (basename(dir).toLowerCase() === "bin") candidates.push(join(parent, "current", "CHANGELOG.md"));
 	candidates.push(join(parent, "CHANGELOG.md"));
 	return candidates;
-}
-
-export function atomicUpdateCommand(kind: AtomicInstallKind, platform: NodeJS.Platform): string {
-	if (kind === "npm") return "npm i -g @bastani/atomic";
-	return platform === "win32"
-		? "irm https://raw.githubusercontent.com/bastani-inc/atomic/main/install.ps1 | iex"
-		: "curl -fsSL https://raw.githubusercontent.com/bastani-inc/atomic/main/install.sh | sh";
 }

@@ -1,7 +1,7 @@
 <h1 align="center">atomic-acp</h1>
 
 <p align="center">
-  <b>Use the <a href="https://github.com/bastani-inc/atomic">Atomic</a> coding agent in Zed and other editors that speak the Agent Client Protocol.</b>
+  <b>Use the <a href="https://github.com/bastani-inc/atomic">Atomic</a> coding agent in Zed and other editors that support the Agent Client Protocol.</b>
 </p>
 
 <p align="center">
@@ -26,19 +26,19 @@
 
 ## How it works
 
-Your editor starts `atomic-acp` and talks to it over stdio using [ACP](https://agentclientprotocol.com/). For each chat thread, `atomic-acp` starts its own `atomic --mode rpc` process and translates messages between the two.
+`atomic-acp` connects your code editor to Atomic using the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/), a standard way for editors to talk to coding agents. For each chat thread, `atomic-acp` starts a background Atomic process (`atomic --mode rpc`) and translates messages back and forth between Atomic and your editor.
 
 ```text
-Zed (ACP client)  <->  atomic-acp  <->  atomic --mode rpc
+Editor (such as Zed)  <->  atomic-acp  <->  Atomic (atomic --mode rpc)
 ```
 
-Atomic reads files, edits code and runs commands on your machine, the same as in a terminal. Only open workspaces you trust.
+Atomic reads files, edits code, and runs shell commands directly on your machine, just as it does in a terminal. Only open folders you trust.
 
 ## Install
 
-`atomic-acp` needs Node.js 20 or newer. It does not install Atomic. It runs whichever `atomic` is on your `PATH`, so install Atomic 0.10.0 or newer separately, in either of two ways.
+`atomic-acp` needs Node.js 20 or newer. It does not install Atomic for you. Instead, it runs whichever `atomic` command is available on your `PATH`, so install Atomic 0.10.0 or newer first.
 
-**With the standalone installer.** This needs no Node.js for Atomic itself:
+**Recommended: standalone Atomic installer.** Atomic brings its own runtime, so Atomic itself does not depend on your Node.js version:
 
 ```bash
 # macOS and Linux
@@ -50,24 +50,31 @@ curl -fsSL https://raw.githubusercontent.com/bastani-inc/atomic/main/install.sh 
 irm https://raw.githubusercontent.com/bastani-inc/atomic/main/install.ps1 | iex
 ```
 
-**With npm.** Atomic's npm package needs Node.js 24.20 or newer:
+**Alternative: install Atomic with npm.** The npm package requires Node.js 24.20 or newer:
 
 ```bash
 npm install -g @bastani/atomic
 ```
 
-Then install the adapter and sign in to Atomic once:
+Next, install the adapter and sign in to Atomic once:
 
 ```bash
 npm install -g @bastani/atomic-acp
 atomic   # sign in to a model provider, then quit
 ```
 
-To run a different Atomic, set `ATOMIC_ACP_ATOMIC_COMMAND` to its path. Run `atomic-acp --help` to see all options.
+To point the adapter at a specific Atomic binary instead of the one on your `PATH`, set `ATOMIC_ACP_ATOMIC_COMMAND` to its path. Run `atomic-acp --help` to see all command-line options.
+
+### Update
+
+```bash
+atomic update                          # update Atomic itself
+npm install -g @bastani/atomic-acp@latest  # update this adapter
+```
 
 ### Add it to Zed
 
-Add this to Zed's `settings.json`:
+Add this entry to Zed's `settings.json`:
 
 ```json
 {
@@ -82,80 +89,80 @@ Add this to Zed's `settings.json`:
 }
 ```
 
-Open the agent panel, pick **Atomic** and start a thread.
+Open the agent panel in Zed, choose **Atomic**, and start a thread.
 
-If Atomic has no working login, Zed shows an **Authenticate** banner. It opens Atomic in a terminal so you can sign in. Running `atomic-acp --terminal-login` does the same.
+If Atomic is not signed in to a model provider yet, Zed shows an **Authenticate** banner that opens Atomic in a terminal so you can sign in. Running `atomic-acp --terminal-login` does the same thing.
 
-To skip the global install of the adapter, use `"command": "npx"` with `"args": ["-y", "@bastani/atomic-acp"]`.
+If you prefer not to install the adapter globally, use `"command": "npx"` with `"args": ["-y", "@bastani/atomic-acp"]`.
 
 ## What you get
 
-- Replies and reasoning stream into the thread as Atomic writes them.
-- Tool calls show their status and the files they touch. Edits show a diff, and shell commands show their output.
-- Each thread is an Atomic session. It shows up in the editor's history and in `atomic --resume`, keeps its title and survives an adapter restart. Deleting the thread deletes the session.
-- The model and thinking pickers list what your Atomic setup offers. The context indicator shows how full the context window is.
-- Prompt templates, skills (`/skill:name`) and extension commands appear in the slash menu.
-- When Atomic asks you to pick, confirm or type something, the editor shows a form. `ask_user_question` puts all of its questions in one form, including multi-select ones.
-- MCP servers configured in the editor are passed to the thread's Atomic process. Their tools are named `mcp__<server>__<tool>`. Stdio and HTTP servers work. SSE servers are skipped. `atomic-acp` never writes to your Atomic MCP config, and a server with the same name in that config takes precedence.
-- If Atomic exits in the middle of a message, the message fails with the reason. Your next message starts Atomic again on the same session.
+- Replies and reasoning stream into the chat thread as Atomic writes them.
+- Tool calls show their status and the files they touch. File edits show a diff, and shell commands show their output.
+- Each editor thread maps to a real Atomic session. Threads appear in your editor's history and in `atomic --resume`, keep their title, and survive an adapter restart. Deleting a thread deletes its Atomic session.
+- The editor's model and thinking pickers show the options available in your Atomic setup. The context meter shows how full the conversation window is.
+- Your Atomic prompt templates, skills (`/skill:name`), and extension commands appear in the slash menu.
+- When Atomic asks you to choose an option, confirm an action, or type an answer, the editor shows a form. Multi-question prompts appear together in one form, including multi-select questions.
+- External tool servers (MCP servers) configured in your editor are forwarded to that thread's Atomic session, with tools named `mcp__<server>__<tool>`. Local command servers and HTTP servers work; legacy SSE servers are skipped. `atomic-acp` never edits your Atomic MCP config file, and any server with the same name in your Atomic config takes priority.
+- If Atomic exits unexpectedly in the middle of a reply, the message reports why it failed. Your next message restarts Atomic on the same session.
 
 ## Subagents and background work
 
-Atomic splits larger tasks across [subagents](https://docs.bastani.ai/orchestration) and background shells. The editor shows each one as a tool call.
+Atomic can hand off larger tasks to [subagents](https://docs.bastani.ai/orchestration) and background shell commands. Your editor shows each one as a tool call.
 
-- A message ends when Atomic finishes its turn, even if subagents or shells it started are still running. Atomic does not report background work over RPC, so `atomic-acp` cannot wait for it. If you need the result before the message ends, ask the agent to wait for it.
-- When background work finishes, Atomic reads the result in a new turn. That turn streams into the thread on its own. A message you send during it joins that turn.
-- Cancelling a message stops the current turn and drops any queued messages, like pressing Esc in Atomic. Subagents and shells keep running. Ask the agent to stop them.
-- Switching to another thread, deleting a thread, or reopening it with different MCP servers stops its Atomic process. A message still running there ends as cancelled, and its subagents stop with the process.
+- A reply finishes as soon as Atomic finishes its turn, even if subagents or background commands are still running. Atomic does not report background work over its background protocol, so `atomic-acp` cannot wait for it automatically. If you want the reply to stay open until a background task finishes, ask the agent to wait for it.
+- When a background task finishes, Atomic handles its result in a new turn that streams into the thread automatically. A message you send while that turn is running joins it.
+- Cancelling a reply stops the current turn and drops any messages queued behind it, just like pressing Esc in Atomic. Subagents and background commands keep running until you ask the agent to stop them.
+- Switching to another thread, deleting a thread, or reopening a thread with different MCP servers stops its Atomic process. Any active reply ends as cancelled, and its subagents stop with the process.
 
 ## Slash commands
 
-On top of your Atomic prompts, skills and extension commands, `atomic-acp` adds:
+In addition to your Atomic prompts, skills, and extension commands, `atomic-acp` provides:
 
-| Command                        | What it does                                       |
-| ------------------------------ | -------------------------------------------------- |
-| `/compact [instructions]`      | Compact the context                                |
-| `/autocompact on\|off\|toggle` | Turn automatic compaction on or off                |
-| `/session`                     | Show the session ID, tokens, messages and cost     |
-| `/name <name>`                 | Rename the session                                 |
-| `/export`                      | Export the session as HTML into the working folder |
-| `/steering`, `/follow-up`      | Show or set how queued messages are delivered      |
-| `/changelog`                   | Show the changelog of the installed Atomic         |
+| Command                        | What it does                                           |
+| ------------------------------ | ------------------------------------------------------ |
+| `/compact [instructions]`      | Summarize older messages to free up context space      |
+| `/autocompact on\|off\|toggle` | Turn automatic compaction on or off                    |
+| `/session`                     | Show the session ID, token counts, messages, and cost  |
+| `/name <name>`                 | Rename the session                                     |
+| `/export`                      | Save the session as an HTML file in the project folder |
+| `/steering`, `/follow-up`      | View or change how queued messages are delivered       |
+| `/changelog`                   | Show the changelog for your installed version of Atomic |
 
-For `/model` and `/thinking`, use the editor's pickers. For `/clear`, start a new thread.
+Use your editor's pickers instead of `/model` and `/thinking`. Start a new thread instead of `/clear`.
 
 ## Configuration
 
-Set these variables in the `env` of the agent server entry:
+Set any of these environment variables inside the `env` block of your editor's agent server entry:
 
-| Variable                             | Default  | What it does                                                    |
-| ------------------------------------ | -------- | --------------------------------------------------------------- |
-| `ATOMIC_ACP_ATOMIC_COMMAND`          | `atomic` | Path or name of the Atomic executable                           |
-| `ATOMIC_ACP_ATOMIC_ARGS`             | unset    | JSON array of extra arguments for every Atomic process          |
-| `ATOMIC_ACP_HEADLESS`                | unset    | Set to `1` when no person is there to answer questions          |
-| `ATOMIC_ACP_ENABLE_EMBEDDED_CONTEXT` | unset    | Set to `true` to let the editor attach file contents to prompts |
-| `ATOMIC_ACP_DIR`                     | unset    | Directory for the adapter's own state, see below                |
+| Variable                             | Default  | What it does                                                                |
+| ------------------------------------ | -------- | --------------------------------------------------------------------------- |
+| `ATOMIC_ACP_ATOMIC_COMMAND`          | `atomic` | Command name or full path of the Atomic executable                          |
+| `ATOMIC_ACP_ATOMIC_ARGS`             | unset    | JSON array of extra flags passed to every Atomic process                    |
+| `ATOMIC_ACP_HEADLESS`                | unset    | Set to `1` for automated runs where nobody is present to answer questions   |
+| `ATOMIC_ACP_ENABLE_EMBEDDED_CONTEXT` | unset    | Set to `true` to let the editor attach full file contents inside prompts    |
+| `ATOMIC_ACP_DIR`                     | unset    | Folder for the adapter's own session map (see below)                        |
 
-You can also pass Atomic arguments after `--`, for example `"args": ["--", "--model", "openai/gpt-6.1-sol"]`. The adapter refuses flags it manages itself, such as `--mode` and the session flags.
+You can also pass extra Atomic flags after `--`, for example `"args": ["--", "--model", "openai/gpt-6.1-sol"]`. The adapter rejects flags that it controls itself, such as `--mode` and session flags.
 
-Everything else comes from your normal Atomic settings, including logins, models, skills, extensions and the session store.
+All other settings, including logins, models, skills, extensions, and session storage, come from your normal Atomic configuration.
 
 ### The adapter's own state
 
-The adapter keeps a single file, `session-map.json`. It records which project each session belongs to, so threads can be listed and reopened. The file lives in `~/.atomic/atomic-acp`, or in `ATOMIC_ACP_DIR` if you set it. The directory is created on first use and only you can read it.
+`atomic-acp` stores one file of its own, `session-map.json`, which records which project folder each thread belongs to so threads can be listed and reopened. By default it lives in `~/.atomic/atomic-acp`, or in `ATOMIC_ACP_DIR` when set. The folder is created on first use and is readable only by your user account.
 
-Set `ATOMIC_ACP_DIR` if Atomic runs in a sandbox with its own agent directory (`ATOMIC_CODING_AGENT_DIR`) and your `~/.atomic` is read-only. Without it, starting a session fails because the map cannot be written. Keep the same `ATOMIC_ACP_DIR` afterwards, because a session can only be reopened from the directory it was saved in.
+Set `ATOMIC_ACP_DIR` when Atomic runs inside a sandbox with its own private agent folder (`ATOMIC_CODING_AGENT_DIR`) and your home `~/.atomic` folder is read-only. Without it, starting a thread fails because `session-map.json` cannot be written. Keep using the same `ATOMIC_ACP_DIR` across restarts so saved threads can still be reopened.
 
-### Headless clients
+### Automated runs without a user
 
-With `ATOMIC_ACP_HEADLESS=1`, questions return immediately instead of waiting for an answer. `ask_user_question` tells the model that nobody is available, and extension dialogs are cancelled.
+When `ATOMIC_ACP_HEADLESS=1` is set, prompts that ask for human input return immediately instead of waiting. Question tools tell the model that no person is available, and interactive dialogs are cancelled.
 
 ## Limitations
 
-- `ask_user_question` needs an editor that supports ACP forms (elicitation). Other editors cannot answer it.
-- Atomic reads files, writes files and runs commands itself. The editor's file and terminal APIs are not used.
-- Messages sent while Atomic is busy wait in a queue and go out one at a time.
-- Zed is the only tested client. Other ACP clients should work, but they may display some updates differently.
+- Interactive question forms require an editor that supports ACP form prompts. In editors without form support, `ask_user_question` cannot be answered.
+- Atomic reads files, edits files, and runs commands directly on the machine rather than going through your editor's file or terminal APIs.
+- Messages sent while Atomic is busy wait in a queue and run one at a time.
+- Zed is the tested editor. Other ACP-compatible editors should work, though some updates may display differently.
 
 ## Development
 
@@ -167,15 +174,15 @@ npm run lint
 npm run build
 ```
 
-`src/acp/` holds the ACP side and `src/atomic-rpc/` wraps the Atomic process. The `npm run smoke:*` scripts drive a real, signed-in Atomic and spend model tokens, so `npm test` does not run them.
+`src/acp/` handles the editor-facing ACP protocol, and `src/atomic-rpc/` manages the Atomic child process. The `npm run smoke:*` scripts talk to a live, signed-in Atomic and spend model tokens, so `npm test` does not run them.
 
 ## Releasing
 
-1. Open a pull request that sets the new version in `package.json` and whose last commit is titled `Release X.Y.Z`, or `Release X.Y.Z-alpha.N` for an alpha.
-2. Merge it with a squash or rebase merge. A regular merge commit is titled `Merge pull request ...` and does not start a release. For a squash merge, title the commit `Release X.Y.Z`. The ` (#N)` suffix GitHub adds is fine.
-3. The [tag-release workflow](.github/workflows/tag-release.yml) tags the commit and starts the [publish workflow](.github/workflows/publish.yml). It checks the tag, runs the tests and publishes to npm with [trusted publishing](https://docs.npmjs.com/trusted-publishers). Stable versions go to the `latest` tag and alphas to `next`.
+1. Open a pull request that updates `version` in `package.json` and whose final commit title is `Release X.Y.Z` (or `Release X.Y.Z-alpha.N` for a prerelease).
+2. Merge it with a squash or rebase merge. A standard merge commit is titled `Merge pull request ...` and does not trigger a release. For a squash merge, set the commit title to `Release X.Y.Z` (GitHub's ` (#N)` suffix is accepted).
+3. The [tag-release workflow](.github/workflows/tag-release.yml) tags the commit and starts the [publish workflow](.github/workflows/publish.yml), which verifies the tag, runs the test suite, and publishes to npm with [trusted publishing](https://docs.npmjs.com/trusted-publishers). Stable versions publish under the `latest` tag and alphas under `next`.
 
-If a publish run fails after the tag exists, start it again from `main`:
+If a publish run fails after the tag is created, re-run it from `main`:
 
 ```bash
 gh workflow run publish.yml --ref main -f tag=X.Y.Z
