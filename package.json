@@ -1,6 +1,6 @@
 {
   "name": "@bastani/atomic-acp",
-  "version": "0.0.22",
+  "version": "0.0.23",
   "description": "ACP adapter for Atomic coding agent",
   "license": "MIT",
   "author": "Bastani, Inc.",
@@ -49,11 +49,11 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.2.0",
-    "cross-spawn": "^7.0.6",
+    "cross-spawn": "^7.1.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@bastani/atomic": "0.10.24",
+    "@bastani/atomic": "0.10.25",
     "@biomejs/biome": "2.6.9",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^24.12.4",
