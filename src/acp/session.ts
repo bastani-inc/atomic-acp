@@ -50,7 +50,36 @@ type SessionCreateParams = {
 	headless?: boolean;
 };
 
-export type StopReason = "end_turn" | "cancelled";
+export type StopReason = "end_turn" | "cancelled" | "refusal";
+
+/** An assistant message as Atomic's RPC mode sends it, with the fields that say how it ended. */
+type AtomicReply = {
+	role?: unknown;
+	stopReason?: unknown;
+	rawStopReason?: unknown;
+	errorMessage?: unknown;
+	retryAfterMs?: unknown;
+};
+
+/**
+ * How a prompt whose turn's last reply is `reply` ends, when not as usual: a reply the model refused ends it as a
+ * refusal, and any other reply that ended in an error fails it with Atomic's words, and with the delay the provider
+ * asked for (`retryAfterMs`) when it sent one.
+ */
+function replyEnd(reply: AtomicReply): "refusal" | RequestError | undefined {
+	if (reply.stopReason !== "error") return undefined;
+	if (reply.rawStopReason === "refusal") return "refusal";
+	const message =
+		typeof reply.errorMessage === "string" && reply.errorMessage ? reply.errorMessage : "Atomic's turn failed.";
+	const retryAfterMs = reply.retryAfterMs;
+	return new RequestError(
+		-32603,
+		message,
+		typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) && retryAfterMs >= 0
+			? { retryAfterMs }
+			: undefined,
+	);
+}
 
 function atomicExitReason(err: Error): string {
 	return err instanceof AtomicProcessExitError
@@ -281,6 +310,9 @@ export class AtomicAcpSession {
 
 	// The turn whose settlement is under way, so a cancel does not settle it a second time.
 	private settlingTurn: PendingTurn | null = null;
+
+	// How the running turn ends if its last reply so far is its last: undefined as usual.
+	private turnEnd: "refusal" | RequestError | undefined;
 
 	// Set once the adapter closed this session: nothing more is sent for it.
 	private closed = false;
@@ -554,6 +586,7 @@ export class AtomicAcpSession {
 
 	private startTurn(t: QueuedTurn): void {
 		this.cancelRequested = false;
+		this.turnEnd = undefined;
 
 		let accept!: () => void;
 		const pending: PendingTurn = {
@@ -752,8 +785,10 @@ export class AtomicAcpSession {
 		// the ACP `session/prompt` request.
 		await this.publishContextUsage();
 
-		const reason: StopReason = this.cancelRequested ? "cancelled" : "end_turn";
-		this.pendingTurn?.resolve(reason);
+		const end = this.cancelRequested ? "cancelled" : (this.turnEnd ?? "end_turn");
+		this.turnEnd = undefined;
+		if (end instanceof RequestError) this.pendingTurn?.reject(end);
+		else this.pendingTurn?.resolve(end);
 		this.pendingTurn = null;
 		this.settlingTurn = null;
 		this.inAgentLoop = false;
@@ -803,6 +838,7 @@ export class AtomicAcpSession {
 			}
 			case "message_end": {
 				const message = ev.message as { role?: string; display?: boolean; content?: unknown } | undefined;
+				if (message?.role === "assistant") this.turnEnd = replyEnd(message);
 				if (message?.role === "custom" && message.display === true) {
 					const text = typeof message.content === "string" ? message.content : toolResultToText(message);
 					if (text) this.emitAgentText(text);

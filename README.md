@@ -105,6 +105,7 @@ If you prefer not to install the adapter globally, use `"command": "npx"` with `
 - When Atomic asks you to choose an option, confirm an action, or type an answer, the editor shows a form. Multi-question prompts appear together in one form, including multi-select questions.
 - External tool servers (MCP servers) configured in your editor are forwarded to that thread's Atomic session, with tools named `mcp__<server>__<tool>`. Local command servers and HTTP servers work; legacy SSE servers are skipped. `atomic-acp` never edits your Atomic MCP config file, and any server with the same name in your Atomic config takes priority.
 - If Atomic exits unexpectedly in the middle of a reply, the message reports why it failed. Your next message restarts Atomic on the same session.
+- If a reply fails, for example on a provider rate limit longer than Atomic will wait, the message fails with Atomic's own error text. When the provider said how long to wait, the error's `data.retryAfterMs` holds that wait in milliseconds. A reply the model refused ends with the `refusal` stop reason, and a reply you cancel always ends as cancelled.
 
 ## Subagents and background work
 

@@ -28,6 +28,7 @@ Use `@agentclientprotocol/sdk`:
 - Pass ACP `mcpServers` to Atomic through a private per-session extension that calls `pi.registerMcpServer` (see `src/acp/mcp-servers.ts`, `src/atomic-rpc/adapter-extension.ts`). Never write the user's or project's `mcp.json`.
 - Stream Atomic assistant text as ACP `agent_message_chunk` and reasoning as `agent_thought_chunk`.
 - Tool events: map Atomic tool execution events to ACP `tool_call` / `tool_call_update` (as text content).
+- A prompt ends by its turn's last assistant reply: one with `stopReason: "error"` fails `session/prompt` with a JSON-RPC error carrying Atomic's `errorMessage` and, when present, `data.retryAfterMs`; a refused one (`rawStopReason: "refusal"`) ends as `refusal`. A cancel always ends as `cancelled`.
 
 ## Dev workflow
 
