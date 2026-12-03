@@ -67,6 +67,38 @@ test("a failed turn sends a retry delay only when the provider gave a usable one
 	}
 });
 
+test("a failed turn tells its HTTP status, provider and model as data, and only names and statuses", async () => {
+	const { proc, session } = setup();
+	const turn = session.prompt("one");
+	run(proc, {
+		stopReason: "error",
+		errorMessage: RATE_LIMITED,
+		retryAfterMs: 120000,
+		provider: "openai",
+		model: "gpt-6-luna",
+		diagnostics: [{ type: "provider_response_failure", timestamp: 1, details: { status: 429 } }],
+	});
+	proc.emit({ type: "agent_settled", aborted: false });
+	assert.deepEqual((await failure(turn)).data, {
+		retryAfterMs: 120000,
+		status: 429,
+		provider: "openai",
+		model: "gpt-6-luna",
+	});
+
+	const odd = session.prompt("two");
+	await tick();
+	run(proc, {
+		stopReason: "error",
+		errorMessage: "failed",
+		provider: "a provider with spaces and sk-secret",
+		model: 42,
+		diagnostics: [{ type: "provider_response_failure", details: { status: 4290 } }, null],
+	});
+	proc.emit({ type: "agent_settled", aborted: false });
+	assert.equal((await failure(odd)).data, undefined);
+});
+
 test("a failed turn's words are redacted, cut to their first line, and say the turn failed when Atomic gave none", async () => {
 	for (const [errorMessage, message] of [
 		[

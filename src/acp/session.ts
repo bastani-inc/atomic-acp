@@ -60,20 +60,43 @@ type AtomicReply = {
 	rawStopReason?: unknown;
 	errorMessage?: unknown;
 	retryAfterMs?: unknown;
+	provider?: unknown;
+	model?: unknown;
+	diagnostics?: unknown;
 };
+
+/** What a failed turn's JSON-RPC error carries besides its words, each only when Atomic gave it. */
+type TurnFailureData = { retryAfterMs?: number; status?: number; provider?: string; model?: string };
+
+/** A provider or model name as Atomic configures it, never free text. */
+const NAME = /^[\w.:@/-]{1,100}$/;
+
+/**
+ * What Atomic recorded of a failed reply, as data a client can tell the failure by without its words: the wait the
+ * provider asked for (`retryAfterMs`), the HTTP status it answered with, and the provider and model it was asked.
+ */
+function failureData(reply: AtomicReply): TurnFailureData | undefined {
+	const data: TurnFailureData = {};
+	const { retryAfterMs, provider, model } = reply;
+	if (typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) && retryAfterMs >= 0) {
+		data.retryAfterMs = retryAfterMs;
+	}
+	const diagnostics = Array.isArray(reply.diagnostics) ? reply.diagnostics : [];
+	const status = diagnostics
+		.map((diagnostic) => (diagnostic as { details?: { status?: unknown } } | null)?.details?.status)
+		.find((value) => typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599);
+	if (typeof status === "number") data.status = status;
+	if (typeof provider === "string" && NAME.test(provider)) data.provider = provider;
+	if (typeof model === "string" && NAME.test(model)) data.model = model;
+	return Object.keys(data).length ? data : undefined;
+}
 
 /** How a turn that Atomic stopped itself, without a cancel, fails when it gave no words for it. */
 const STOPPED_BY_ATOMIC = "Atomic stopped the turn before it finished.";
 
-/** A failed turn's JSON-RPC error: Atomic's words, concise and redacted, and the provider's wait if it asked for one. */
-function turnFailure(words: unknown, retryAfterMs?: unknown): RequestError {
-	return new RequestError(
-		-32603,
-		conciseError(words),
-		typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) && retryAfterMs >= 0
-			? { retryAfterMs }
-			: undefined,
-	);
+/** A failed turn's JSON-RPC error: Atomic's words, concise and redacted, and what Atomic recorded of the failure. */
+function turnFailure(words: unknown, data?: TurnFailureData): RequestError {
+	return new RequestError(-32603, conciseError(words), data);
 }
 
 /**
@@ -85,7 +108,7 @@ function turnFailure(words: unknown, retryAfterMs?: unknown): RequestError {
 function replyEnd(reply: AtomicReply): "refusal" | "max_tokens" | RequestError | undefined {
 	if (reply.rawStopReason === "refusal") return "refusal";
 	if (reply.stopReason === "length") return "max_tokens";
-	if (reply.stopReason === "error") return turnFailure(reply.errorMessage, reply.retryAfterMs);
+	if (reply.stopReason === "error") return turnFailure(reply.errorMessage, failureData(reply));
 	if (reply.stopReason === "aborted") {
 		const said = typeof reply.errorMessage === "string" && reply.errorMessage.trim() ? reply.errorMessage : undefined;
 		return turnFailure(said ?? STOPPED_BY_ATOMIC);
