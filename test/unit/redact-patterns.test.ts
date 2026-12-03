@@ -86,10 +86,16 @@ test("each redaction pattern runs in under 50 ms on a megabyte of its own fragme
 			...parts.flatMap((other) => [other + repeated(part), repeated(part) + other]),
 		]);
 		for (const attack of attacks) {
-			const started = performance.now();
-			if (pattern.global) attack.replace(pattern, "");
-			else pattern.test(attack);
-			const took = performance.now() - started;
+			// The fastest of up to three runs, so a pause of the runtime's own, such as collecting the
+			// megabytes the attacks before it made, is not counted: a pattern slower than linear is slow
+			// every time.
+			let took = Number.POSITIVE_INFINITY;
+			for (let run = 0; run < 3 && took >= 50; run++) {
+				const started = performance.now();
+				if (pattern.global) attack.replace(pattern, "");
+				else pattern.test(attack);
+				took = Math.min(took, performance.now() - started);
+			}
 			assert.ok(took < 50, `${name} took ${took.toFixed(1)} ms on ${JSON.stringify(attack.slice(0, 40))}…`);
 		}
 	}
