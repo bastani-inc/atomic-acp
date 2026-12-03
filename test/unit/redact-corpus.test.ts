@@ -549,6 +549,10 @@ test("redacting a megabyte of the worst input for each pattern takes well under 
 		["names that almost end in a credential word", `%20${"a".repeat(50)}key `.repeat(MB / 57)],
 		["URLs, plain and percent-encoded", `http://a${"%3A%2F%2Fa".repeat(MB / 10)}`],
 		["double-encoded URLs", "%253A%252F%252F%2540".repeat(MB / 20)],
+		// The review's fourth round: percent layers as long as the text, before a field and inside its value.
+		["one escape encoded half a million times", `%${"25".repeat(MB / 2)}key=a`],
+		["a value encoded half a million times", `key=%${"25".repeat(MB / 2)}20`],
+		["escapes of escapes", "%2525".repeat(MB / 5)],
 	];
 	// The slowest here, at about 30 ms on a developer machine: a URL with user info every 12 characters.
 	worst.push(["percent-encoded URLs with user info", "%3A%2F%2F%40".repeat(MB / 12)]);
