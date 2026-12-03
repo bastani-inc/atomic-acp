@@ -14,40 +14,47 @@ export const TURN_FAILED = "Atomic's turn failed.";
 
 /** A private key block (PEM, OpenSSH, PGP), with real or escaped line breaks, up to its end or the text's. */
 const PRIVATE_KEY =
-	/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)/g;
+	/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)/gi;
 
-/** How far past `://` user info is looked for. */
-const AUTHORITY_WINDOW = 512;
+/** How far past `://` user info is looked for: far enough for an OAuth token as a URL's password. */
+const AUTHORITY_WINDOW = 4096;
 
 /** What ends a URL's authority in text: whitespace, `/`, `?`, `#`, quotes, brackets, `,`, `\` and `&`. */
 const AUTHORITY_END = new Set([..." \t\r\n/?#\"'<>()[]{},\\&"].map((character) => character.charCodeAt(0)));
 
 /**
  * The credentials of an `Authorization` header (or `Proxy-Authorization`, `cf-aig-authorization` and the like) with
- * any scheme or none, as a header, a JSON field or an escaped one: group 1 is what stays before the credentials.
+ * any scheme or none, as a header, a JSON field or an escaped one, escapes inside them included: group 1 is what stays
+ * before the credentials.
  */
 const AUTHORIZATION =
-	/(authorization\\?["']?[ \t]{0,10}[:=]\s{0,10}\\?["']?(?:[A-Za-z][\w-]{0,30}\s{1,10}(?=[^\s"'\\,)}\]<>]))?)(?!\[redacted\])[^\s"'\\,)}\]<>]+/gi;
+	/(authorization(?:\\{0,3}["'])?[^\S\r\n]{0,10}[:=]\s{0,10}(?:\\{0,3}["'])?(?:[A-Za-z][\w-]{0,30}\s{1,32}(?=[^\s"'\\,)}\]<>]))?)(?!\[redacted\])(?:[^\s"'\\,)}\]<>]|\\[^"'\s])+/gi;
 
 /**
  * The value of a field whose name ends in a credential word, its separators and case aside (`api_key`,
  * `AWS_SECRET_ACCESS_KEY`, `secretAccessKey`, `x-goog-api-key`, `Ocp-Apim-Subscription-Key`, `?key=`, `sig=`,
- * `Signature=`, `AccountKey=`, `password`), in JSON (escaped or not), a header, a query string (also percent-encoded),
- * env text or a connection string. Group 1 is what stays before the value, which runs to a quote, a space or a
- * separator; a URL there is left to `redactUrlUserInfo`. A name starts only where no name character comes before it.
+ * `Signature=`, `AccountKey=`, `Cookie`, `password`), in JSON (escaped once or twice or not), a header, a query string
+ * (percent-encoded once or twice or not), env text or a connection string. Group 1 is what stays before the value,
+ * which runs to a quote, a space or a separator: `=`, a percent escape other than a space's, `#`'s or `&`'s, and an
+ * escape are part of it, as in a cookie, a SAS signature or a JSON-escaped key. A URL there is left to
+ * `redactUrlUserInfo`. A name starts only where no name character comes before it.
  */
 const CREDENTIAL_FIELD =
-	/((?<=^|[^A-Za-z0-9_.-]|%[0-9A-Fa-f]{2})[A-Za-z0-9_.-]{0,56}(?:token|secret|password|passwd|pwd|key|sig|signature|credentials?|auth|cookie)\\?["']?[ \t]{0,10}(?:[:=]|%3[Dd])\s{0,10}\\?["']?(?!(?:(?:Bearer|Basic|Token)\s{1,10})?\[redacted\]|[a-z][a-z0-9+.-]{0,31}:\/\/)(?:(?:Bearer|Basic|Token)\s{1,10})?)[^\s"'\\,;&?)}\]<>%=]+/gi;
+	/((?<=^|[^A-Za-z0-9_.-]|%(?:25)*[0-9A-Fa-f]{2})[A-Za-z0-9_.-]{0,128}(?:token|secret|password|passwd|pwd|key|sig|signature|credentials?|auth|cookie)(?:\\{0,3}["'])?[^\S\r\n]{0,10}(?:[:=]|%(?:25)*3[Dd])\s{0,10}(?:\\{0,3}["'])?(?!(?:(?:Bearer|Basic|Token)\s{1,32})?\[redacted\]|[a-z][a-z0-9+.-]{0,31}:\/\/)(?:(?:Bearer|Basic|Token)\s{1,32})?)(?:[^\s"'\\,;&?)}\]<>%]|%(?!(?:25)*(?:20|23|26))[0-9A-Fa-f]{2}|\\[^"'\s])+/gi;
 
 /** Any of the words a credential field's name ends in. */
 const CREDENTIAL_WORD = /token|secret|passw|pwd|key|sig|credential|auth|cookie/i;
 
-/** A `Bearer` or `Basic` credential wherever it is, as a header's value or in prose. */
-const SCHEME_CREDENTIAL = /\b(Bearer|Basic)\s{1,10}[A-Za-z0-9._~+/=-]{8,}/g;
+/**
+ * A `Bearer` or `Basic` credential wherever it is and however cased, as a header's value or in prose; a word of
+ * lower-case letters after it, as in "basic authentication", is prose.
+ */
+const SCHEME_CREDENTIAL =
+	/\b([Bb][Ee][Aa][Rr][Ee][Rr]|[Bb][Aa][Ss][Ii][Cc])\s{1,32}(?![a-z]+(?![A-Za-z0-9._~+/=-]))[A-Za-z0-9._~+/=-]{8,}/g;
 
 /** Token shapes with a well-known prefix: OpenAI, Anthropic, Stripe, GitHub, GitLab, Slack, AWS, Google, Hugging Face and others, and JWTs. */
 const TOKEN_SHAPES = [
-	/\bsk-[A-Za-z0-9_-]{8,}/g,
+	/\bsk-[A-Za-z0-9_-]{8,}/gi,
 	/\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9_]{4,}/g,
 	/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,})/g,
 	/\bglpat-[A-Za-z0-9_-]{16,}/g,
@@ -67,6 +74,37 @@ const PREFIXED_TOKEN = /\b(?:sk|pk|rk|api|key|tok|token|secret)[-_][\w-]{12,}/gi
 /** A word that names something, such as `key_value_store_backend_config`, rather than holding a secret. */
 const IDENTIFIER = /^[a-z]{1,12}(?:[-_][a-z]{1,12}){2,}$/i;
 
+/** The bytes of `://`, as a percent-encoded separator spells them. */
+const SEPARATOR_BYTES = [0x3a, 0x2f, 0x2f];
+
+/** The value of the hex digit with character code `code`, or -1. */
+function hex(code: number): number {
+	if (code >= 0x30 && code <= 0x39) return code - 0x30;
+	const lower = code | 0x20;
+	return lower >= 0x61 && lower <= 0x66 ? lower - 0x57 : -1;
+}
+
+/**
+ * The byte the percent escape at `index` of `text` stands for, also when it is percent-encoded again (`%252F` for
+ * `/`), and the escape's length, as `byte + 256 * length`; -1 where no escape starts.
+ */
+function escapeAt(text: string, index: number): number {
+	if (text.charCodeAt(index) !== 0x25) return -1;
+	let digits = index + 1;
+	// `25` before two more hex digits is the `%` of an escape encoded again.
+	while (
+		text.charCodeAt(digits) === 0x32 &&
+		text.charCodeAt(digits + 1) === 0x35 &&
+		hex(text.charCodeAt(digits + 2)) !== -1 &&
+		hex(text.charCodeAt(digits + 3)) !== -1
+	) {
+		digits += 2;
+	}
+	const high = hex(text.charCodeAt(digits));
+	const low = hex(text.charCodeAt(digits + 1));
+	return high === -1 || low === -1 ? -1 : high * 16 + low + 256 * (digits + 2 - index);
+}
+
 /** Where the user info of a URL whose authority starts at `start` ends (its last `@`), or -1 without one. */
 function userInfoEnd(text: string, start: number, encoded: boolean): number {
 	let at = -1;
@@ -74,13 +112,12 @@ function userInfoEnd(text: string, start: number, encoded: boolean): number {
 	for (let index = start; index < end; index++) {
 		const code = text.charCodeAt(index);
 		// In a percent-encoded URL, `%40` is its `@`, and `%2F`, `%3F` and `%23` end its authority.
-		if (encoded && code === 0x25) {
-			const high = text.charCodeAt(index + 1);
-			const low = text.charCodeAt(index + 2) | 0x20;
-			if (high === 0x34 && low === 0x30) at = index;
-			else if ((high === 0x32 || high === 0x33) && low === 0x66) break;
-			else if (high === 0x32 && low === 0x33) break;
-			index += 2;
+		const escaped = encoded && code === 0x25 ? escapeAt(text, index) : -1;
+		if (escaped !== -1) {
+			const byte = escaped & 0xff;
+			if (byte === 0x40) at = index;
+			else if (byte === 0x2f || byte === 0x3f || byte === 0x23) break;
+			index += (escaped >> 8) - 1;
 			continue;
 		}
 		if (code === 0x40) at = index;
@@ -89,18 +126,9 @@ function userInfoEnd(text: string, start: number, encoded: boolean): number {
 	return at;
 }
 
-/** Whether `text` holds `%` and the two hex digits of `code` (upper case) at `index`, in either case. */
-function escapeAt(text: string, index: number, code: string): boolean {
-	return (
-		text.charCodeAt(index) === 0x25 &&
-		text.charCodeAt(index + 1) === code.charCodeAt(0) &&
-		(text.charCodeAt(index + 2) & ~0x20) === code.charCodeAt(1)
-	);
-}
-
 /**
  * The length of the URL scheme separator at `index` of `text` (`://`, JSON-escaped `:\/\/`, or percent-encoded
- * `%3A%2F%2F`), or 0 for none.
+ * `%3A%2F%2F`, once or more), or 0 for none.
  */
 function separatorAt(text: string, index: number): number {
 	if (text.charCodeAt(index) === 0x3a) {
@@ -108,7 +136,13 @@ function separatorAt(text: string, index: number): number {
 		if (text.startsWith("\\/\\/", index + 1)) return 5;
 		return 0;
 	}
-	return escapeAt(text, index, "3A") && escapeAt(text, index + 3, "2F") && escapeAt(text, index + 6, "2F") ? 9 : 0;
+	let length = 0;
+	for (const byte of SEPARATOR_BYTES) {
+		const escaped = escapeAt(text, index + length);
+		if (escaped === -1 || (escaped & 0xff) !== byte) return 0;
+		length += escaped >> 8;
+	}
+	return length;
 }
 
 /** `text` without the user info of any URL in it, as written, JSON-escaped or percent-encoded. */
@@ -123,7 +157,7 @@ function redactUrlUserInfo(text: string): string {
 		let next = index + 1;
 		if (length) {
 			const start = index + length;
-			const at = userInfoEnd(text, start, length === 9);
+			const at = userInfoEnd(text, start, text.charCodeAt(index) === 0x25);
 			if (at !== -1) {
 				parts.push(text.slice(copied, start), REDACTED);
 				copied = at;

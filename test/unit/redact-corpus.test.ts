@@ -314,10 +314,185 @@ const cases: Case[] = [
 		input: "401: bad token hf_abcdefghijklmnopqrstuvwxyz1234567890",
 		secret: "hf_abcdefghijkl",
 	},
+	// The review's third round. Look-alike letters from other scripts (`kеy=` with a Cyrillic е) are left out:
+	// providers and SDKs name their fields in ASCII.
+
+	// A. Different whitespace & casing
+	{
+		category: "case-ws",
+		name: "lowercase bearer without Authorization header",
+		input: "401: invalid bearer mySecretBearerToken999",
+		secret: "mySecretBearerToken999",
+	},
+	{
+		category: "case-ws",
+		name: "UPPERCASE BEARER without Authorization header",
+		input: "401: invalid BEARER MYSECRETBEARERTOKEN999",
+		secret: "MYSECRETBEARERTOKEN999",
+	},
+	{
+		category: "case-ws",
+		name: "lowercase basic without Authorization header",
+		input: "401: failed basic dXNlcjpwYXNz",
+		secret: "dXNlcjpwYXNz",
+	},
+	{
+		category: "case-ws",
+		name: "UPPERCASE BASIC without Authorization header",
+		input: "401: failed BASIC dXNlcjpwYXNz",
+		secret: "dXNlcjpwYXNz",
+	},
+	{
+		category: "case-ws",
+		name: "Bearer with tab + non-digit token",
+		input: "401: Bearer\tmySecretTokenWithTab",
+		secret: "mySecretTokenWithTab",
+	},
+	{
+		category: "case-ws",
+		name: "Bearer with 12 spaces",
+		input: "401: Bearer            mySecretWithTwelveSpaces",
+		secret: "mySecretWithTwelveSpaces",
+	},
+	{
+		category: "case-ws",
+		name: "lowercase PEM header",
+		input: "500: -----begin private key-----\\nMIIEvQIBADANsecretKey\\n-----end private key-----",
+		secret: "MIIEvQIBADAN",
+	},
+	{
+		category: "case-ws",
+		name: "uppercase SK- prefix",
+		input: "401: invalid SK-PROJ-SECRET1234567890",
+		secret: "SK-PROJ-SECRET",
+	},
+	{
+		category: "case-ws",
+		name: "vertical tab / form feed before colon in api_key",
+		input: "401: api_key\v:mySecretAfterVtab",
+		secret: "mySecretAfterVtab",
+	},
+	{
+		category: "case-ws",
+		name: "NBSP (\\u00a0) between Bearer and token",
+		input: "401: Authorization: Bearer\u00a0mySecretAfterNbsp",
+		secret: "mySecretAfterNbsp",
+	},
+
+	// B. Secret split by JSON escape inside token
+	{
+		category: "json-escape-inside",
+		name: "JSON-escaped slash \\/ inside AWS secretAccessKey",
+		input: '403: {"secretAccessKey": "wJ\\/alrXUtnFEMI\\/K7MDENG\\/bPxRfiCYEXAMPLEKEY"}',
+		secret: "alrXUtnFEMI",
+	},
+	{
+		category: "json-escape-inside",
+		name: "JSON-escaped \\u002f inside api_key",
+		input: '401: {"api_key": "ab\\u002fcdSecretKeyValue999"}',
+		secret: "cdSecretKeyValue999",
+	},
+	{
+		category: "json-escape-inside",
+		name: "JSON-escaped \\u003d inside Authorization Bearer",
+		input: '401: {"Authorization": "Bearer ab\\u003dcdSecretBearer999"}',
+		secret: "cdSecretBearer999",
+	},
+	{
+		category: "json-escape-inside",
+		name: "JSON-escaped \\\\ inside password",
+		input: '401: {"password": "my\\\\superSecretPass999"}',
+		secret: "superSecretPass999",
+	},
+
+	// C. %XX and = inside CREDENTIAL_FIELD values
+	{
+		category: "pct-eq-inside",
+		name: "Azure SAS &sig= with %2F early in Base64 value",
+		input: "403: https://acct.blob.core.windows.net/c/b?sv=2022-11-02&sig=ab%2FcDeFgHiJkLmNoPqRsTuVwXyZ0123456789%3D",
+		secret: "cDeFgHiJkLmNoPqRsTuVwXyZ",
+	},
+	{
+		category: "pct-eq-inside",
+		name: "URL-encoded api_key starting with %XX",
+		input: "401: GET https://api.example.com/v1?api_key=%73%65%63%72%65%74Value999&x=1",
+		secret: "%73%65%63%72%65%74Value999",
+	},
+	{
+		category: "pct-eq-inside",
+		name: "Cookie header name=secretValue (stops at =)",
+		input: "401: Cookie: session=mySecretCookieValue12345; theme=dark",
+		secret: "mySecretCookieValue12345",
+	},
+	{
+		category: "pct-eq-inside",
+		name: "Set-Cookie header name=secretValue (stops at =)",
+		input: "401: Set-Cookie: auth_session=mySetCookieSecret999; HttpOnly",
+		secret: "mySetCookieSecret999",
+	},
+	{
+		category: "pct-eq-inside",
+		name: "Azure connection string AccountKey with = inside or trailing",
+		input: "403: AccountKey=abc=defRealSecret999;EndpointSuffix=core.windows.net",
+		secret: "defRealSecret999",
+	},
+
+	// D. Double-encoding
+	{
+		category: "double-encode",
+		name: "double-percent-encoded URL userinfo (%253A%252F%252F ... %2540)",
+		input: "redirect=https%253A%252F%252Falice%253AmyDoubleSecret%2540example.com%252Fv1",
+		secret: "myDoubleSecret",
+	},
+	{
+		category: "double-encode",
+		name: "double-percent-encoded query api_key%253D...",
+		input: "redirect=https%253A%252F%252Fapi.example.com%253Fapi_key%253DmyDoubleQuerySecret999",
+		secret: "myDoubleQuerySecret999",
+	},
+	{
+		category: "double-encode",
+		name: 'double-escaped JSON quotes \\\\"api_key\\\\": \\\\"secret\\\\"',
+		input: '401: "{\\\\"api_key\\\\": \\\\"myDoubleEscapedSecret999\\\\"}"',
+		secret: "myDoubleEscapedSecret999",
+	},
+
+	// F. Very long tokens (>512 bytes)
+	{
+		category: "long-tokens",
+		name: "600-char non-JWT token in URL userinfo (> AUTHORITY_WINDOW 512)",
+		input: `Connection error: https://oauth2:${"X".repeat(600)}@proxy.internal/v1`,
+		secret: "XXXXXXXXXXXX",
+	},
+	{
+		category: "long-tokens",
+		name: "10KB Bearer token",
+		input: `401: Authorization: Bearer ${"A".repeat(10_000)}`,
+		secret: "AAAAAAAAAAAA",
+	},
+	{
+		category: "long-tokens",
+		name: "10KB JWT token",
+		input: `401: bad jwt eyJ${"a".repeat(3000)}.${"b".repeat(3000)}.${"c".repeat(3000)}`,
+		secret: "bbbbbbbbbbbb",
+	},
+	{
+		category: "long-tokens",
+		name: "10KB api_key value",
+		input: `401: api_key=${"Z".repeat(10_000)}`,
+		secret: "ZZZZZZZZZZZZ",
+	},
+	{
+		category: "long-tokens",
+		name: "Nested dotted field name > 56 chars before suffix",
+		input: `401: ${"config.".repeat(10)}api_key=myLongPathSecret999`,
+		secret: "myLongPathSecret999",
+	},
 ];
 
 test("every credential in the adversarial corpus is redacted, from the whole text and from its first line", () => {
 	for (const { category, name, input, secret } of cases) {
+		assert.ok(input.includes(secret), `${category}: ${name} holds no such secret`);
 		assert.ok(!redactSecrets(input).includes(secret), `${category}: ${name}: ${redactSecrets(input)}`);
 		assert.ok(!conciseError(input).includes(secret), `${category}: ${name}: ${conciseError(input)}`);
 	}
@@ -370,6 +545,10 @@ test("redacting a megabyte of the worst input for each pattern takes well under 
 		["prefixed identifiers", `sk_${"a_".repeat(MB / 2)}a`],
 		["private key starts", "-----BEGIN PRIVATE KEY-----".repeat(MB / 27)],
 		["authorization words", "authorization ".repeat(MB / 14)],
+		["authorization schemes", "authorization: custom-scheme ".repeat(MB / 29)],
+		["names that almost end in a credential word", `%20${"a".repeat(50)}key `.repeat(MB / 57)],
+		["URLs, plain and percent-encoded", `http://a${"%3A%2F%2Fa".repeat(MB / 10)}`],
+		["double-encoded URLs", "%253A%252F%252F%2540".repeat(MB / 20)],
 	];
 	// The slowest here, at about 30 ms on a developer machine: a URL with user info every 12 characters.
 	worst.push(["percent-encoded URLs with user info", "%3A%2F%2F%40".repeat(MB / 12)]);

@@ -97,6 +97,40 @@ test("a failed turn tells its HTTP status, provider and model as data, and only 
 	});
 	proc.emit({ type: "agent_settled", aborted: false });
 	assert.equal((await failure(odd)).data, undefined);
+
+	// A provider or model can be named anything, credentials included: only plain names are sent.
+	for (const [provider, model] of [
+		["https://alice:mySecretPass999@proxy.internal/v1", ["sk", "proj", "secret1234567890"].join("-")],
+		["alice:secretPass999@proxy.internal", ["ghp", "0123456789abcdefghij0123"].join("_")],
+		["bedrock", "AKIAIOSFODNN7EXAMPLE"],
+	]) {
+		const named = session.prompt("three");
+		await tick();
+		run(proc, { stopReason: "error", errorMessage: "failed", provider, model });
+		proc.emit({ type: "agent_settled", aborted: false });
+		const data = (await failure(named)).data as Record<string, unknown> | undefined;
+		assert.ok(!data?.model, model);
+		assert.ok(provider === "bedrock" ? data?.provider === "bedrock" : !data?.provider, provider);
+	}
+	// Real names pass, and a status only from a diagnostic of a failed response.
+	const real = session.prompt("four");
+	await tick();
+	run(proc, {
+		stopReason: "error",
+		errorMessage: "failed",
+		provider: "amazon-bedrock",
+		model: "us.anthropic.claude-sonnet-4-6-v1:0",
+		diagnostics: [
+			{ type: "some_other_diagnostic", details: { status: 200 } },
+			{ type: "bedrock_response_failure", details: { status: 503 } },
+		],
+	});
+	proc.emit({ type: "agent_settled", aborted: false });
+	assert.deepEqual((await failure(real)).data, {
+		status: 503,
+		provider: "amazon-bedrock",
+		model: "us.anthropic.claude-sonnet-4-6-v1:0",
+	});
 });
 
 test("a failed turn's words are redacted, cut to their first line, and say the turn failed when Atomic gave none", async () => {

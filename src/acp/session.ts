@@ -26,7 +26,7 @@ import {
 	requestExtensionDialog,
 } from "./elicitation/extension-dialog.js";
 import { atomicMcpServersForSpawn } from "./mcp-servers.js";
-import { conciseError } from "./redact.js";
+import { conciseError, redactSecrets } from "./redact.js";
 import { expandSlashCommand, type FileSlashCommand } from "./slash-commands.js";
 import { toolResultToText } from "./translate/atomic-tools.js";
 import {
@@ -72,6 +72,20 @@ type TurnFailureData = { retryAfterMs?: number; status?: number; provider?: stri
 const NAME = /^[\w.:@/-]{1,100}$/;
 
 /**
+ * Whether `value` is a provider's or model's name and nothing that could be a credential: no URL, no user info and
+ * nothing `redactSecrets` would take out. A custom provider can be named anything, a URL with its password included.
+ */
+function isName(value: unknown): value is string {
+	return (
+		typeof value === "string" &&
+		NAME.test(value) &&
+		!value.includes("://") &&
+		!/:[^@]*@/.test(value) &&
+		redactSecrets(value) === value
+	);
+}
+
+/**
  * What Atomic recorded of a failed reply, as data a client can tell the failure by without its words: the wait the
  * provider asked for (`retryAfterMs`), the HTTP status it answered with, and the provider and model it was asked.
  */
@@ -81,13 +95,16 @@ function failureData(reply: AtomicReply): TurnFailureData | undefined {
 	if (typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) && retryAfterMs >= 0) {
 		data.retryAfterMs = retryAfterMs;
 	}
+	// The status a provider answered with, as Atomic records it (`provider_response_failure`, `bedrock_response_failure`).
 	const diagnostics = Array.isArray(reply.diagnostics) ? reply.diagnostics : [];
 	const status = diagnostics
-		.map((diagnostic) => (diagnostic as { details?: { status?: unknown } } | null)?.details?.status)
+		.map((diagnostic) => diagnostic as { type?: unknown; details?: { status?: unknown } } | null)
+		.filter((diagnostic) => typeof diagnostic?.type === "string" && diagnostic.type.endsWith("_response_failure"))
+		.map((diagnostic) => diagnostic?.details?.status)
 		.find((value) => typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599);
 	if (typeof status === "number") data.status = status;
-	if (typeof provider === "string" && NAME.test(provider)) data.provider = provider;
-	if (typeof model === "string" && NAME.test(model)) data.model = model;
+	if (isName(provider)) data.provider = provider;
+	if (isName(model)) data.model = model;
 	return Object.keys(data).length ? data : undefined;
 }
 
