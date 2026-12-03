@@ -498,6 +498,13 @@ test("every credential in the adversarial corpus is redacted, from the whole tex
 	}
 });
 
+test("redacting text already redacted changes nothing more", () => {
+	for (const { category, name, input } of cases) {
+		const once = redactSecrets(input);
+		assert.equal(redactSecrets(once), once, `${category}: ${name}`);
+	}
+});
+
 test("a URL keeps everything but its own user info, which ends before a quote, a comma or a bracket", () => {
 	for (const text of [
 		'{"url":"https://example.com","contact":"bob@example.com"}',

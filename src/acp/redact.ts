@@ -34,18 +34,19 @@ export const PATTERNS = {
 	 * stays before the credentials.
 	 */
 	authorization:
-		/(authorization(?:\\{0,3}["'])?[^\S\r\n]{0,10}[:=]\s{0,10}(?:\\{0,3}["'])?(?:[A-Za-z][\w-]{0,30}\s{1,32}(?=[^\s"'\\,)}\]<>]))?)(?!\[redacted\])(?:[^\s"'\\,)}\]<>]|\\[^"'\s])+/gi,
+		/(authorization(?:\\{0,3}["'])?[^\S\r\n]{0,10}[:=]\s{0,10}(?:\\{0,3}["'])?(?!(?:[A-Za-z][\w-]{0,30}\s{1,32})?\[redacted\])(?:[A-Za-z][\w-]{0,30}\s{1,32}(?=[^\s"'\\,)}\]<>]))?)(?!\\{1,3}["'])(?:[^\s"'\\,)}\]<>]|\\[^"'\s])+/gi,
 	/**
 	 * The value of a field whose name ends in a credential word, its separators and case aside (`api_key`,
 	 * `AWS_SECRET_ACCESS_KEY`, `secretAccessKey`, `x-goog-api-key`, `Ocp-Apim-Subscription-Key`, `?key=`, `sig=`,
 	 * `Signature=`, `AccountKey=`, `Cookie`, `password`), in JSON (escaped once or twice or not), a header, a query string
 	 * (percent-encoded or not), env text or a connection string. Group 1 is what stays before the value, which runs to a
 	 * quote, a space or a separator: `=`, a percent escape other than a space's, `#`'s or `&`'s, and an escape are part
-	 * of it, as in a cookie, a SAS signature or a JSON-escaped key. A URL there is left to `redactUrlUserInfo`. A name
-	 * starts only where no name character comes before it.
+	 * of it, as in a cookie, a SAS signature or a JSON-escaped key, but a value never starts with an escaped quote, so a
+	 * value redacted once is redacted no more. A URL there is left to `redactUrlUserInfo`. A name starts only where no
+	 * name character comes before it.
 	 */
 	credentialField:
-		/((?<=^|[^A-Za-z0-9_.-]|%[0-9A-Fa-f]{2})[A-Za-z0-9_.-]{0,128}(?:token|secret|password|passwd|pwd|key|sig|signature|credentials?|auth|cookie)(?:\\{0,3}["'])?[^\S\r\n]{0,10}(?:[:=]|%3[Dd])\s{0,10}(?:\\{0,3}["'])?(?!(?:(?:Bearer|Basic|Token)\s{1,32})?\[redacted\]|[a-z][a-z0-9+.-]{0,31}:\/\/)(?:(?:Bearer|Basic|Token)\s{1,32})?)(?:[^\s"'\\,;&?)}\]<>%]|%(?!20|23|26)[0-9A-Fa-f]{2}|\\[^"'\s])+/gi,
+		/((?<=^|[^A-Za-z0-9_.-]|%[0-9A-Fa-f]{2})[A-Za-z0-9_.-]{0,128}(?:token|secret|password|passwd|pwd|key|sig|signature|credentials?|auth|cookie)(?:\\{0,3}["'])?[^\S\r\n]{0,10}(?:[:=]|%3[Dd])\s{0,10}(?:\\{0,3}["'])?(?!(?:(?:Bearer|Basic|Token)\s{1,32})?\[redacted\]|[a-z][a-z0-9+.-]{0,31}:\/\/)(?:(?:Bearer|Basic|Token)\s{1,32})?)(?!\\{1,3}["'])(?:[^\s"'\\,;&?)}\]<>%]|%(?!20|23|26)[0-9A-Fa-f]{2}|\\[^"'\s])+/gi,
 	/** Any of the words a credential field's name ends in. */
 	credentialWord: /token|secret|passw|pwd|key|sig|credential|auth|cookie/i,
 	/**
