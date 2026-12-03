@@ -26,6 +26,7 @@ import {
 	requestExtensionDialog,
 } from "./elicitation/extension-dialog.js";
 import { atomicMcpServersForSpawn } from "./mcp-servers.js";
+import { conciseError, redactSecrets } from "./redact.js";
 import { expandSlashCommand, type FileSlashCommand } from "./slash-commands.js";
 import { toolResultToText } from "./translate/atomic-tools.js";
 import {
@@ -50,7 +51,87 @@ type SessionCreateParams = {
 	headless?: boolean;
 };
 
-export type StopReason = "end_turn" | "cancelled";
+export type StopReason = "end_turn" | "cancelled" | "refusal" | "max_tokens";
+
+/** An assistant message as Atomic's RPC mode sends it, with the fields that say how it ended. */
+type AtomicReply = {
+	role?: unknown;
+	stopReason?: unknown;
+	rawStopReason?: unknown;
+	errorMessage?: unknown;
+	retryAfterMs?: unknown;
+	provider?: unknown;
+	model?: unknown;
+	diagnostics?: unknown;
+};
+
+/** What a failed turn's JSON-RPC error carries besides its words, each only when Atomic gave it. */
+type TurnFailureData = { retryAfterMs?: number; status?: number; provider?: string; model?: string };
+
+/** A provider or model name as Atomic configures it, never free text. */
+const NAME = /^[\w.:@/-]{1,100}$/;
+
+/**
+ * Whether `value` is a provider's or model's name and nothing that could be a credential: no URL, no user info and
+ * nothing `redactSecrets` would take out. A custom provider can be named anything, a URL with its password included.
+ */
+function isName(value: unknown): value is string {
+	return (
+		typeof value === "string" &&
+		NAME.test(value) &&
+		!value.includes("://") &&
+		!/:[^@]*@/.test(value) &&
+		redactSecrets(value) === value
+	);
+}
+
+/**
+ * What Atomic recorded of a failed reply, as data a client can tell the failure by without its words: the wait the
+ * provider asked for (`retryAfterMs`), the HTTP status it answered with, and the provider and model it was asked.
+ */
+function failureData(reply: AtomicReply): TurnFailureData | undefined {
+	const data: TurnFailureData = {};
+	const { retryAfterMs, provider, model } = reply;
+	if (typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) && retryAfterMs >= 0) {
+		data.retryAfterMs = retryAfterMs;
+	}
+	// The status a provider answered with, as Atomic records it (`provider_response_failure`, `bedrock_response_failure`).
+	const diagnostics = Array.isArray(reply.diagnostics) ? reply.diagnostics : [];
+	const status = diagnostics
+		.map((diagnostic) => diagnostic as { type?: unknown; details?: { status?: unknown } } | null)
+		.filter((diagnostic) => typeof diagnostic?.type === "string" && diagnostic.type.endsWith("_response_failure"))
+		.map((diagnostic) => diagnostic?.details?.status)
+		.find((value) => typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599);
+	if (typeof status === "number") data.status = status;
+	if (isName(provider)) data.provider = provider;
+	if (isName(model)) data.model = model;
+	return Object.keys(data).length ? data : undefined;
+}
+
+/** How a turn that Atomic stopped itself, without a cancel, fails when it gave no words for it. */
+const STOPPED_BY_ATOMIC = "Atomic stopped the turn before it finished.";
+
+/** A failed turn's JSON-RPC error: Atomic's words, concise and redacted, and what Atomic recorded of the failure. */
+function turnFailure(words: unknown, data?: TurnFailureData): RequestError {
+	return new RequestError(-32603, conciseError(words), data);
+}
+
+/**
+ * How a prompt whose turn's last reply is `reply` ends, when not as usual: a reply the model refused (Anthropic's as
+ * an error, OpenAI's as a stop) ends it as a refusal, one cut off at the model's output limit as `max_tokens`, one that
+ * ended in an error fails it with Atomic's words and the wait the provider asked for (`retryAfterMs`), and one Atomic
+ * aborted fails it with Atomic's reason, a cancel aside.
+ */
+function replyEnd(reply: AtomicReply): "refusal" | "max_tokens" | RequestError | undefined {
+	if (reply.rawStopReason === "refusal") return "refusal";
+	if (reply.stopReason === "length") return "max_tokens";
+	if (reply.stopReason === "error") return turnFailure(reply.errorMessage, failureData(reply));
+	if (reply.stopReason === "aborted") {
+		const said = typeof reply.errorMessage === "string" && reply.errorMessage.trim() ? reply.errorMessage : undefined;
+		return turnFailure(said ?? STOPPED_BY_ATOMIC);
+	}
+	return undefined;
+}
 
 function atomicExitReason(err: Error): string {
 	return err instanceof AtomicProcessExitError
@@ -281,6 +362,10 @@ export class AtomicAcpSession {
 
 	// The turn whose settlement is under way, so a cancel does not settle it a second time.
 	private settlingTurn: PendingTurn | null = null;
+
+	// How the running turn ends if its last reply so far is its last: undefined as usual. Set by the prompt's own
+	// replies only, never a background run's, and cleared as each prompt starts its turn.
+	private turnEnd: "refusal" | "max_tokens" | RequestError | undefined;
 
 	// Set once the adapter closed this session: nothing more is sent for it.
 	private closed = false;
@@ -554,6 +639,7 @@ export class AtomicAcpSession {
 
 	private startTurn(t: QueuedTurn): void {
 		this.cancelRequested = false;
+		this.turnEnd = undefined;
 
 		let accept!: () => void;
 		const pending: PendingTurn = {
@@ -658,6 +744,24 @@ export class AtomicAcpSession {
 		this.fileMutationToolCallIds.clear();
 	}
 
+	/** Fail every tool call the model was still writing (`pending`), which will never run, saying why. */
+	private failPendingToolCalls(reason: string): void {
+		for (const [toolCallId, status] of this.currentToolCalls) {
+			if (status !== "pending") continue;
+			const bash = this.bashToolCallIds.has(toolCallId);
+			this.emit({
+				sessionUpdate: "tool_call_update",
+				toolCallId,
+				status: "failed",
+				...(bash ? {} : { content: [{ type: "content", content: { type: "text", text: reason } }] }),
+				rawOutput: { error: reason },
+			});
+			this.currentToolCalls.delete(toolCallId);
+			this.bashToolCallIds.delete(toolCallId);
+			this.bashOutputSnapshots.delete(toolCallId);
+		}
+	}
+
 	private handleAtomicExit(err: Error): void {
 		this.atomicExit ??= err;
 		this.failOpenToolCalls(atomicExitReason(err));
@@ -744,16 +848,23 @@ export class AtomicAcpSession {
 		await completion;
 	}
 
-	private async settleTurn(): Promise<void> {
+	/** Ends the prompt with its turn: `aborted` when Atomic settled it as aborted. */
+	private async settleTurn(aborted = false): Promise<void> {
 		this.settlingTurn = this.pendingTurn;
 		await this.cancelPendingExtensionDialogs();
+
+		// A turn Atomic aborted itself, with no reply to say why, failed all the same.
+		const ended = this.turnEnd ?? (aborted ? turnFailure(STOPPED_BY_ATOMIC) : "end_turn");
+		// A tool call the model was still writing when its reply failed never runs.
+		if (ended instanceof RequestError && !this.cancelRequested) this.failPendingToolCalls(ended.message);
 
 		// Ensure all updates derived from Atomic events are delivered before we resolve
 		// the ACP `session/prompt` request.
 		await this.publishContextUsage();
 
-		const reason: StopReason = this.cancelRequested ? "cancelled" : "end_turn";
-		this.pendingTurn?.resolve(reason);
+		const end = this.cancelRequested ? "cancelled" : ended;
+		if (end instanceof RequestError) this.pendingTurn?.reject(end);
+		else this.pendingTurn?.resolve(end);
 		this.pendingTurn = null;
 		this.settlingTurn = null;
 		this.inAgentLoop = false;
@@ -803,6 +914,9 @@ export class AtomicAcpSession {
 			}
 			case "message_end": {
 				const message = ev.message as { role?: string; display?: boolean; content?: unknown } | undefined;
+				if (message?.role === "assistant" && this.pendingTurn && !this.backgroundTurn) {
+					this.turnEnd = replyEnd(message);
+				}
 				if (message?.role === "custom" && message.display === true) {
 					const text = typeof message.content === "string" ? message.content : toolResultToText(message);
 					if (text) this.emitAgentText(text);
@@ -1033,6 +1147,8 @@ export class AtomicAcpSession {
 			}
 
 			case "auto_retry_end": {
+				// Retries that gave up resume nothing: the turn ends with the error they could not get past.
+				if ((ev as { success?: unknown }).success === false) break;
 				this.emit({
 					sessionUpdate: "agent_message_chunk",
 					content: { type: "text", text: "Retry finished, resuming." } satisfies ContentBlock,
@@ -1087,7 +1203,7 @@ export class AtomicAcpSession {
 					this.inAgentLoop = false;
 					break;
 				}
-				void this.settleTurn();
+				void this.settleTurn((ev as { aborted?: unknown }).aborted === true);
 				break;
 			}
 
