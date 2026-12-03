@@ -92,6 +92,10 @@ jobs:
           - name: Unit and component tests
             run: npm test
 
+      # Alone on the runner, after the steps above: a time limit is only fair to a runner doing nothing else.
+      - name: Timing tests
+        run: npm run test:timing
+
       - name: Pack
         shell: bash
         run: |

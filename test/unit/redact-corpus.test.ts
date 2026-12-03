@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { performance } from "node:perf_hooks";
 import test from "node:test";
 import { conciseError, redactSecrets } from "../../src/acp/redact.js";
 
@@ -535,42 +534,4 @@ test("a long first line is cut short at a whole character and a whole [redacted]
 		JSON.stringify(emoji.slice(-4)),
 	);
 	assert.ok(emoji.endsWith("…"));
-});
-
-test("redacting a megabyte of the worst input for each pattern takes well under 50 ms", () => {
-	const MB = 1_000_000;
-	const worst: Array<[string, string]> = [
-		["scheme characters", "a-".repeat(MB / 2)],
-		["dotted words", "foo-bar.".repeat(MB / 8)],
-		["a URL with no user info", `http://${"a".repeat(MB)}`],
-		["a URL's @ after its window", `http://${"a".repeat(MB)}@x`],
-		["at-signs", `https://${"@".repeat(MB)}`],
-		["Bearer words", "Bearer a ".repeat(MB / 9)],
-		["a field name and spaces", `token${" ".repeat(MB)}`],
-		["field after field", "api_key=".repeat(MB / 8)],
-		["JWT headers", "eyJ".repeat(MB / 3)],
-		["prefixed identifiers", `sk_${"a_".repeat(MB / 2)}a`],
-		["private key starts", "-----BEGIN PRIVATE KEY-----".repeat(MB / 27)],
-		["authorization words", "authorization ".repeat(MB / 14)],
-		["authorization schemes", "authorization: custom-scheme ".repeat(MB / 29)],
-		["names that almost end in a credential word", `%20${"a".repeat(50)}key `.repeat(MB / 57)],
-		["URLs, plain and percent-encoded", `http://a${"%3A%2F%2Fa".repeat(MB / 10)}`],
-		["double-encoded URLs", "%253A%252F%252F%2540".repeat(MB / 20)],
-		// The review's fourth round: percent layers as long as the text, before a field and inside its value.
-		["one escape encoded half a million times", `%${"25".repeat(MB / 2)}key=a`],
-		["a value encoded half a million times", `key=%${"25".repeat(MB / 2)}20`],
-		["escapes of escapes", "%2525".repeat(MB / 5)],
-	];
-	// The slowest here, at about 30 ms on a developer machine: a URL with user info every 12 characters.
-	worst.push(["percent-encoded URLs with user info", "%3A%2F%2F%40".repeat(MB / 12)]);
-	for (const [name, input] of worst) {
-		// The fastest of three runs, so a pause of the test runner's own is not counted.
-		let took = Number.POSITIVE_INFINITY;
-		for (let run = 0; run < 3; run++) {
-			const started = performance.now();
-			conciseError(input);
-			took = Math.min(took, performance.now() - started);
-		}
-		assert.ok(took < 50, `${name}: ${took.toFixed(1)} ms`);
-	}
 });

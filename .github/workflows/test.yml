@@ -53,6 +53,10 @@ jobs:
           - name: Build
             run: npm run build
 
+      # Alone on the runner, after the steps above: a time limit is only fair to a runner doing nothing else.
+      - name: Timing tests
+        run: npm run test:timing
+
   test:
     name: test (all platforms)
     needs: [checks]
