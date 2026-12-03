@@ -16,9 +16,6 @@ export const TURN_FAILED = "Atomic's turn failed.";
 const PRIVATE_KEY =
 	/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)/g;
 
-/** A URL's `://`: as written, JSON-escaped (`:\/\/`), or percent-encoded (`%3A%2F%2F`). */
-const SCHEME_SEPARATOR = /:\/\/|:\\\/\\\/|%3A%2F%2F/gi;
-
 /** How far past `://` user info is looked for. */
 const AUTHORITY_WINDOW = 512;
 
@@ -41,6 +38,9 @@ const AUTHORIZATION =
  */
 const CREDENTIAL_FIELD =
 	/((?<=^|[^A-Za-z0-9_.-]|%[0-9A-Fa-f]{2})[A-Za-z0-9_.-]{0,56}(?:token|secret|password|passwd|pwd|key|sig|signature|credentials?|auth|cookie)\\?["']?[ \t]{0,10}(?:[:=]|%3[Dd])\s{0,10}\\?["']?(?!(?:(?:Bearer|Basic|Token)\s{1,10})?\[redacted\]|[a-z][a-z0-9+.-]{0,31}:\/\/)(?:(?:Bearer|Basic|Token)\s{1,10})?)[^\s"'\\,;&?)}\]<>%=]+/gi;
+
+/** Any of the words a credential field's name ends in. */
+const CREDENTIAL_WORD = /token|secret|passw|pwd|key|sig|credential|auth|cookie/i;
 
 /** A `Bearer` or `Basic` credential wherever it is, as a header's value or in prose. */
 const SCHEME_CREDENTIAL = /\b(Bearer|Basic)\s{1,10}[A-Za-z0-9._~+/=-]{8,}/g;
@@ -89,17 +89,49 @@ function userInfoEnd(text: string, start: number, encoded: boolean): number {
 	return at;
 }
 
+/** Whether `text` holds `%` and the two hex digits of `code` (upper case) at `index`, in either case. */
+function escapeAt(text: string, index: number, code: string): boolean {
+	return (
+		text.charCodeAt(index) === 0x25 &&
+		text.charCodeAt(index + 1) === code.charCodeAt(0) &&
+		(text.charCodeAt(index + 2) & ~0x20) === code.charCodeAt(1)
+	);
+}
+
+/**
+ * The length of the URL scheme separator at `index` of `text` (`://`, JSON-escaped `:\/\/`, or percent-encoded
+ * `%3A%2F%2F`), or 0 for none.
+ */
+function separatorAt(text: string, index: number): number {
+	if (text.charCodeAt(index) === 0x3a) {
+		if (text.startsWith("//", index + 1)) return 3;
+		if (text.startsWith("\\/\\/", index + 1)) return 5;
+		return 0;
+	}
+	return escapeAt(text, index, "3A") && escapeAt(text, index + 3, "2F") && escapeAt(text, index + 6, "2F") ? 9 : 0;
+}
+
 /** `text` without the user info of any URL in it, as written, JSON-escaped or percent-encoded. */
 function redactUrlUserInfo(text: string): string {
 	const parts: string[] = [];
 	let copied = 0;
-	for (const match of text.matchAll(SCHEME_SEPARATOR)) {
-		const start = match.index + match[0].length;
-		if (start < copied) continue;
-		const at = userInfoEnd(text, start, match[0].startsWith("%"));
-		if (at === -1) continue;
-		parts.push(text.slice(copied, start), REDACTED);
-		copied = at;
+	let colon = text.indexOf(":");
+	let percent = text.indexOf("%");
+	while (colon !== -1 || percent !== -1) {
+		const index = colon === -1 ? percent : percent === -1 ? colon : Math.min(colon, percent);
+		const length = separatorAt(text, index);
+		let next = index + 1;
+		if (length) {
+			const start = index + length;
+			const at = userInfoEnd(text, start, length === 9);
+			if (at !== -1) {
+				parts.push(text.slice(copied, start), REDACTED);
+				copied = at;
+				next = at;
+			}
+		}
+		if (colon !== -1 && colon < next) colon = text.indexOf(":", next);
+		if (percent !== -1 && percent < next) percent = text.indexOf("%", next);
 	}
 	return parts.length ? parts.join("") + text.slice(copied) : text;
 }
@@ -113,10 +145,10 @@ function redactUrlUserInfo(text: string): string {
  * anywhere beyond the machine.
  */
 export function redactSecrets(text: string): string {
-	let redacted = redactUrlUserInfo(text.replace(PRIVATE_KEY, REDACTED))
-		.replace(AUTHORIZATION, `$1${REDACTED}`)
-		.replace(CREDENTIAL_FIELD, `$1${REDACTED}`)
-		.replace(SCHEME_CREDENTIAL, `$1 ${REDACTED}`);
+	let redacted = redactUrlUserInfo(text.replace(PRIVATE_KEY, REDACTED)).replace(AUTHORIZATION, `$1${REDACTED}`);
+	// A field's name must hold a credential word: text with none is not searched for fields at all.
+	if (CREDENTIAL_WORD.test(redacted)) redacted = redacted.replace(CREDENTIAL_FIELD, `$1${REDACTED}`);
+	redacted = redacted.replace(SCHEME_CREDENTIAL, `$1 ${REDACTED}`);
 	for (const shape of TOKEN_SHAPES) redacted = redacted.replace(shape, REDACTED);
 	return redacted.replace(PREFIXED_TOKEN, (token) => (IDENTIFIER.test(token) ? token : REDACTED));
 }
