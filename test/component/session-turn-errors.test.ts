@@ -172,6 +172,12 @@ test("a turn Atomic aborted itself, with no cancel, fails with Atomic's reason o
 	proc.emit({ type: "agent_end" });
 	proc.emit({ type: "agent_settled", aborted: true });
 	assert.equal((await failure(unsaid)).message, "Atomic stopped the turn before it finished.");
+
+	const blank = session.prompt("three");
+	await tick();
+	run(proc, { stopReason: "aborted", errorMessage: "  " });
+	proc.emit({ type: "agent_settled", aborted: true });
+	assert.equal((await failure(blank)).message, "Atomic stopped the turn before it finished.");
 });
 
 test("a turn that recovers on Atomic's retry ends as usual, and says nothing of retries that gave up", async () => {

@@ -87,7 +87,8 @@ function replyEnd(reply: AtomicReply): "refusal" | "max_tokens" | RequestError |
 	if (reply.stopReason === "length") return "max_tokens";
 	if (reply.stopReason === "error") return turnFailure(reply.errorMessage, reply.retryAfterMs);
 	if (reply.stopReason === "aborted") {
-		return turnFailure(typeof reply.errorMessage === "string" ? reply.errorMessage : STOPPED_BY_ATOMIC);
+		const said = typeof reply.errorMessage === "string" && reply.errorMessage.trim() ? reply.errorMessage : undefined;
+		return turnFailure(said ?? STOPPED_BY_ATOMIC);
 	}
 	return undefined;
 }
