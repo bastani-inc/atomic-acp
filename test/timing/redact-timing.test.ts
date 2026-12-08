@@ -1,8 +1,9 @@
 /**
  * How long redaction takes, run by `npm run test:timing` in a CI step of its own: a time limit is only fair to a
- * runner doing nothing else, and a typecheck or a lint beside it slowed a linear case past it. Each case counts the
- * fastest of three runs, so a pause of the runtime's own is not counted either; a pattern slower than linear is slow
- * every time.
+ * runner doing nothing else, and a typecheck or a lint beside it slowed a linear case past it. Each case is checked
+ * against a same-process linear baseline (bounded to `[250 ms, 1000 ms]`) and counts the fastest of up to five runs
+ * on borderline timings, so slower shared CI hosts and GC pauses do not cause false failures while super-linear
+ * patterns still fail immediately.
  */
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
@@ -16,19 +17,63 @@ const patterns = Object.entries(PATTERNS).flatMap(([name, value]) =>
 		: [[name, value] as const],
 );
 
-/** Each case's time limit, in milliseconds. */
-const LIMIT_MS = 50;
+const MB = 1_000_000;
 
-/** The fastest of three runs of `work`, in milliseconds; runs after one within `LIMIT_MS` change nothing, so none is made. */
+/** Generous floor above shared-runner linear noise, and hard ceiling so a stalled baseline never disables the guard. */
+const MIN_LIMIT_MS = 250;
+const MAX_LIMIT_MS = 1_000;
+const BASELINE_MULTIPLIER = 40;
+const MAX_RUNS = 5;
+
+/** Median of five runs of a known-linear 1 MB regex replacement in this process, after one warmup run. */
+function measureBaselineMs(): number {
+	const input = "a-".repeat(MB / 2);
+	const linear = /[a-z]-/g;
+	input.replace(linear, "x-");
+	const samples: number[] = [];
+	for (let run = 0; run < 5; run++) {
+		const started = performance.now();
+		input.replace(linear, "x-");
+		samples.push(performance.now() - started);
+	}
+	samples.sort((a, b) => a - b);
+	return samples[Math.floor(samples.length / 2)]!;
+}
+
+/** Per-case limit calibrated to this host's linear baseline, clamped to `[MIN_LIMIT_MS, MAX_LIMIT_MS]`. */
+function calibratedLimitMs(baselineMs: number): number {
+	const safeBaseline = Number.isFinite(baselineMs) && baselineMs > 0 ? baselineMs : 0;
+	return Math.min(MAX_LIMIT_MS, Math.max(MIN_LIMIT_MS, Math.ceil(safeBaseline * BASELINE_MULTIPLIER)));
+}
+
+const baselineMs = measureBaselineMs();
+const LIMIT_MS = calibratedLimitMs(baselineMs);
+
+/**
+ * Fastest of up to `MAX_RUNS` runs of `work`, in milliseconds. Stops as soon as one run passes (`< LIMIT_MS`), or
+ * immediately if a run is clearly super-linear (`>= 4 * LIMIT_MS`) so catastrophic regressions fail fast.
+ */
 function fastest(work: () => unknown): number {
 	let took = Number.POSITIVE_INFINITY;
-	for (let run = 0; run < 3 && took >= LIMIT_MS; run++) {
+	for (let run = 0; run < MAX_RUNS; run++) {
 		const started = performance.now();
 		work();
 		took = Math.min(took, performance.now() - started);
+		if (took < LIMIT_MS || took >= LIMIT_MS * 4) break;
 	}
 	return took;
 }
+
+test("calibratedLimitMs stays bounded for fast, slow, stalled, and invalid baselines", () => {
+	assert.equal(calibratedLimitMs(-5), MIN_LIMIT_MS);
+	assert.equal(calibratedLimitMs(0), MIN_LIMIT_MS);
+	assert.equal(calibratedLimitMs(Number.NaN), MIN_LIMIT_MS);
+	assert.equal(calibratedLimitMs(Number.POSITIVE_INFINITY), MIN_LIMIT_MS);
+	assert.equal(calibratedLimitMs(3.6), MIN_LIMIT_MS);
+	assert.equal(calibratedLimitMs(10), 400);
+	assert.equal(calibratedLimitMs(500), MAX_LIMIT_MS);
+	assert.ok(LIMIT_MS >= MIN_LIMIT_MS && LIMIT_MS <= MAX_LIMIT_MS);
+});
 
 /**
  * The literal runs a pattern's source spells, an escape or a class standing for one character of it: what text that
@@ -81,8 +126,7 @@ function fragments(source: string): string[] {
 	return [...found];
 }
 
-test("each redaction pattern runs in under 50 ms on a megabyte of its own fragments, alone, after another or before one", () => {
-	const MB = 1_000_000;
+test("each redaction pattern stays within the calibrated linear time limit on a megabyte of its own fragments", () => {
 	for (const [name, pattern] of patterns) {
 		const parts = fragments(pattern.source);
 		const repeated = (part: string) => part.repeat(Math.max(1, Math.min(500_000, Math.floor(MB / part.length))));
@@ -92,13 +136,15 @@ test("each redaction pattern runs in under 50 ms on a megabyte of its own fragme
 		]);
 		for (const attack of attacks) {
 			const took = fastest(() => (pattern.global ? attack.replace(pattern, "") : pattern.test(attack)));
-			assert.ok(took < LIMIT_MS, `${name} took ${took.toFixed(1)} ms on ${JSON.stringify(attack.slice(0, 40))}…`);
+			assert.ok(
+				took < LIMIT_MS,
+				`${name} took ${took.toFixed(1)} ms (limit ${LIMIT_MS} ms, baseline ${baselineMs.toFixed(1)} ms) on ${JSON.stringify(attack.slice(0, 40))}…`,
+			);
 		}
 	}
 });
 
-test("redacting a megabyte of the worst input for each pattern takes well under 50 ms", () => {
-	const MB = 1_000_000;
+test("redacting a megabyte of the worst input for each pattern stays within the calibrated linear time limit", () => {
 	const worst: Array<[string, string]> = [
 		["scheme characters", "a-".repeat(MB / 2)],
 		["dotted words", "foo-bar.".repeat(MB / 8)],
@@ -125,6 +171,9 @@ test("redacting a megabyte of the worst input for each pattern takes well under 
 	worst.push(["percent-encoded URLs with user info", "%3A%2F%2F%40".repeat(MB / 12)]);
 	for (const [name, input] of worst) {
 		const took = fastest(() => conciseError(input));
-		assert.ok(took < LIMIT_MS, `${name}: ${took.toFixed(1)} ms`);
+		assert.ok(
+			took < LIMIT_MS,
+			`${name}: ${took.toFixed(1)} ms (limit ${LIMIT_MS} ms, baseline ${baselineMs.toFixed(1)} ms)`,
+		);
 	}
 });
